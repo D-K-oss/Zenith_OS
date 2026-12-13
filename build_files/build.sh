@@ -1,0 +1,265 @@
+#!/bin/bash
+
+set -euo pipefail
+
+# ---------------------------------------------------------------------------
+# Zenith OS — image build script
+#
+# Runs inside the container build. The whole rootfs is still writable here;
+# /usr only becomes read-only once the image is deployed on a machine.
+#
+# Ordering matters in a few places and is called out in the comments:
+#   * plymouth-set-default-theme has to be available before dracut runs
+#   * the plymouth theme has to be on disk before dracut runs
+#   * dracut has to run last, so the theme ends up inside the initramfs
+# ---------------------------------------------------------------------------
+
+FEDORA_VERSION="$(rpm -E %fedora)"
+
+# --- DNF tuning: fewer, faster and lighter transactions --------------------
+sed -i '/^\[main\]/a max_parallel_downloads=10' /etc/dnf/dnf.conf
+sed -i '/^\[main\]/a install_weak_deps=False' /etc/dnf/dnf.conf
+
+# --- Third party repositories (must exist before the packages that live in them)
+# avengemedia/danklinux carries the DMS runtime stack (quickshell, dgop,
+# matugen, danksearch) and the dms-greeter greeter; avengemedia/dms carries
+# DankMaterialShell itself. dms-greeter only lives in the danklinux repo.
+curl --output-dir "/etc/yum.repos.d/" \
+    --remote-name "https://copr.fedorainfracloud.org/coprs/avengemedia/danklinux/repo/fedora-${FEDORA_VERSION}/avengemedia-danklinux-fedora-${FEDORA_VERSION}.repo"
+
+curl --output-dir "/etc/yum.repos.d/" \
+    --remote-name "https://copr.fedorainfracloud.org/coprs/avengemedia/dms/repo/fedora-${FEDORA_VERSION}/avengemedia-dms-fedora-${FEDORA_VERSION}.repo"
+
+curl --output-dir "/etc/yum.repos.d/" \
+    --remote-name "https://copr.fedorainfracloud.org/coprs/monkeygold/nautilus-open-any-terminal/repo/fedora-${FEDORA_VERSION}/monkeygold-nautilus-open-any-terminal-fedora-${FEDORA_VERSION}.repo"
+
+# --- System apps ------------------------------------------------------------
+# One transaction, one layer. plymouth-scripts is what ships
+# plymouth-set-default-theme, which dracut's plymouth module needs to decide
+# which theme to bake into the initramfs; without it dracut silently skips
+# plymouth altogether.
+dnf -y install \
+    fastfetch \
+    nautilus kitty mpv gnome-terminal gnome-system-monitor \
+    niri swaybg \
+    plymouth plymouth-plugin-script plymouth-scripts plymouth-theme-spinner \
+    dconf fontconfig dejavu-sans-fonts \
+    cpio zstd \
+    flatpak flatpak-session-helper \
+    xdg-desktop-portal xdg-desktop-portal-gtk
+
+# --- Dank Linux shell (COPR) ------------------------------------------------
+# dms and dms-greeter both have a rich dependency on
+# "(quickshell or quickshell-git)", so either variant satisfies them.
+# --allowerasing is kept from the original recipe so the transaction stays
+# solvable when the two quickshell variants replace each other.
+# dgop/matugen/danksearch/acl are only Suggests of dms/dms-greeter, and
+# install_weak_deps=False is on, so they are installed explicitly.
+dnf -y install --allowerasing \
+    quickshell \
+    dgop matugen danksearch \
+    dms dms-cli dms-greeter \
+    greetd acl \
+    nautilus-open-any-terminal
+
+glib-compile-schemas /usr/share/glib-2.0/schemas
+
+# --- Greetd + DMS greeter ---------------------------------------------------
+mkdir -p /etc/greetd/
+cat > /etc/greetd/config.toml << 'EOF'
+[terminal]
+vt = 2
+[default_session]
+user = "greeter"
+command = "dms-greeter --command niri"
+EOF
+
+rm -f /etc/systemd/system/display-manager.service
+ln -s /usr/lib/systemd/system/greetd.service /etc/systemd/system/display-manager.service
+systemctl enable --force greetd.service
+
+# --- Shell / compositor defaults for every new user ------------------------
+mkdir -p /etc/niri/
+cp -f /ctx/dot_config/niri/config.kdl /etc/niri/config.kdl
+
+mkdir -p /etc/skel/.config/systemd/user/graphical-session.target.wants
+ln -sf /usr/lib/systemd/user/dms.service /etc/skel/.config/systemd/user/graphical-session.target.wants/dms.service
+
+mkdir -p /etc/skel/.config/niri/
+cp -f /ctx/dot_config/niri/config.kdl /etc/skel/.config/niri/config.kdl
+
+mkdir -p /etc/skel/.config/kitty/
+cp -rf /ctx/dot_config/kitty/. /etc/skel/.config/kitty/
+
+# --- Flatpak ----------------------------------------------------------------
+# Register the remote *system wide*: without --system the remote lands in the
+# build user's home and the installed system has no configured remote at all.
+# `flatpak remotes` is checked right after so a broken setup fails the build
+# instead of shipping an image without Flatpak support.
+flatpak remote-add --system --if-not-exists flathub \
+    "https://dl.flathub.org/repo/flathub.flatpakrepo"
+flatpak remotes --system | grep -q '^flathub'
+
+# ---- BRANDING: SETUP ----
+mkdir -p /etc/fastfetch
+mkdir -p /usr/share/backgrounds/zenith
+mkdir -p /usr/share/pixmaps
+mkdir -p /usr/share/quickshell/dms/assets /usr/share/quickshell/dms-greeter/assets
+mkdir -p /usr/share/plymouth/themes/spinner
+
+cp -f /ctx/branding/logo.png /usr/share/plymouth/themes/spinner/watermark.png
+cp -f /ctx/branding/logo.png /usr/share/pixmaps/zenith-logo.png
+cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/pixmaps/zenith-logo.svg
+cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/quickshell/dms/assets/danklogonormal.svg
+cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/quickshell/dms-greeter/assets/danklogonormal.svg
+
+# Wallpapers: themable set, dark is the default.
+cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png
+cp -f /ctx/branding/wallpaper-dark.png  /usr/share/backgrounds/zenith/default-dark.png
+cp -f /ctx/branding/wallpaper-light.png /usr/share/backgrounds/zenith/default-light.png
+
+cp -f /ctx/branding/ascii-logo.txt /etc/fastfetch/zenith_ascii.txt
+cp -f /ctx/branding/config.jsonc   /etc/fastfetch/config.jsonc
+
+# ---- DARK THEME DEFAULTS ----
+# System wide dconf database, shipped to every user on first login.
+mkdir -p /etc/dconf/db/local.d /etc/dconf/profile
+cp -f /ctx/dconf/db/local.d/00-zenith-theme /etc/dconf/db/local.d/00-zenith-theme
+cp -f /ctx/dconf/profile/user /etc/dconf/profile/user
+dconf update
+
+# ---- PLYMOUTH (boot splash) ----
+mkdir -p /usr/share/plymouth/themes/hexagon
+cp -rf /ctx/hexagon/. /usr/share/plymouth/themes/hexagon/
+
+mkdir -p /etc/plymouth
+cat > /etc/plymouth/plymouthd.conf << 'EOF'
+[Daemon]
+Theme=hexagon
+ShowDelay=0
+DeviceTimeout=8
+UseSimpledrmNoluks=1
+EOF
+
+# Writes the default.plymouth symlink that dracut reads to pick the theme it
+# has to include in the initramfs.
+plymouth-set-default-theme hexagon
+
+mkdir -p /etc/dracut.conf.d
+cat > /etc/dracut.conf.d/10-plymouth.conf << 'EOF'
+add_dracutmodules+=" plymouth "
+install_items+=" /usr/share/plymouth/themes/hexagon /etc/plymouth/plymouthd.conf "
+EOF
+
+systemctl enable plymouth-start.service
+systemctl enable plymouth-quit.service
+systemctl enable plymouth-quit-wait.service
+
+# ---- IMAGE SIZE / BOOT TIME ----
+# Timers that only add IO and latency on an immutable desktop image.
+systemctl mask dnf-makecache.timer man-db.timer || true
+
+# VirtualBox guest drivers keep the image usable out of the box in VMs.
+mkdir -p /etc/dracut.conf.d
+echo 'add_drivers+=" vboxvideo "' > /etc/dracut.conf.d/vbox.conf
+
+# ---- INITRAMFS (must run last) ----
+# Regenerate the initramfs only after the plymouth theme is in place and the
+# default theme is selected, otherwise the splash is baked without our theme.
+# /root is a symlink to /var/roothome in bootc images and dracut-install
+# follows it, so it has to be a real directory while dracut runs.
+RESTORE_ROOT_SYMLINK=0
+if [ -L /root ]; then
+    rm -f /root
+    mkdir -p /root
+    RESTORE_ROOT_SYMLINK=1
+fi
+
+# Diagnostics: dracut discards the stderr of every module it runs, so a
+# skipped plymouth module is completely silent. Print the inputs of the
+# module's check() so a failure is visible in the build log.
+echo "=== Plymouth diagnostics ===" >&2
+echo "plymouth-set-default-theme -> $(plymouth-set-default-theme 2>&1)" >&2
+echo "plymouth-populate-initrd: $(command -v /usr/libexec/plymouth/plymouth-populate-initrd || echo MISSING)" >&2
+echo "plymouthd: $(command -v plymouthd || echo MISSING) / plymouth: $(command -v plymouth || echo MISSING)" >&2
+PLYMOUTH_PLUGIN_PATH="$(plymouth --get-splash-plugin-path 2>/dev/null || true)"
+echo "plugin path: ${PLYMOUTH_PLUGIN_PATH:-UNKNOWN} / script.so: $(ls "${PLYMOUTH_PLUGIN_PATH:-/usr/lib64/plymouth}/script.so" 2>/dev/null || echo MISSING)" >&2
+echo "cpio: $(command -v cpio || echo MISSING) / zstd: $(command -v zstd || echo MISSING)" >&2
+echo "dracut plymouth module: $(ls -d /usr/lib/dracut/modules.d/*plymouth* 2>/dev/null || echo NONE)" >&2
+ls -l /usr/share/plymouth/themes/hexagon/ >&2 || true
+
+# The output file must be passed explicitly. Without it dracut picks a default
+# location from whatever it finds on the system (/boot/initramfs-$kver.img, a
+# UKI under /boot/EFI/Linux, ...), which is NOT where bootc reads the initramfs
+# from, so the newly built image would simply be ignored.
+#
+# The theme is passed with --include/--install on the command line rather than
+# through install_items in dracut.conf.d: those are the documented equivalents
+# and they do not depend on how the config drop-ins get merged.
+for kver_dir in /usr/lib/modules/*/; do
+    kver="${kver_dir%/}"
+    kver="${kver##*/}"
+    [ -f "${kver_dir}initramfs.img" ] || continue
+    dracut --no-hostonly --kver "${kver}" \
+        --include /usr/share/plymouth/themes/hexagon /usr/share/plymouth/themes/hexagon \
+        --install /etc/plymouth/plymouthd.conf \
+        --force "${kver_dir}initramfs.img"
+done
+
+if [ "${RESTORE_ROOT_SYMLINK}" = "1" ]; then
+    rm -rf /root
+    ln -s /var/roothome /root
+fi
+
+# Fail the build loudly if the theme did not make it into the initramfs: a
+# missing theme here is exactly the "origami logo still shows up" symptom.
+# lsinitrd cannot read the bootc image (it calls zstd on the uncompressed
+# early-cpio prefix), so locate the compressed archive by its magic bytes and
+# decompress that instead.
+#
+# NOTE ON GREP: never pipe into 'grep -q' here. grep -q exits at the first
+# match, the writer takes SIGPIPE, and with 'set -o pipefail' the pipeline
+# reports 141 - a match that happens early reports as "not found". Feed the
+# listing through a here-string instead: there is no writer to be killed.
+initrd_has() {
+    grep -q -- "$1" <<< "${listing}"
+}
+
+for initrd in /usr/lib/modules/*/initramfs.img; do
+    [ -e "${initrd}" ] || continue
+    offset="$(grep -abo $'\x28\xb5\x2f\xfd' "${initrd}" | head -1 | cut -d: -f1)"
+    [ -n "${offset}" ] || { echo "ERROR: no compressed initramfs in ${initrd}" >&2; exit 1; }
+    listing="$(dd if="${initrd}" bs=1 skip="${offset}" 2>/dev/null \
+        | zstd -dc 2>/dev/null | cpio -it 2>/dev/null)"
+
+    echo "=== initramfs contents check: ${initrd} ===" >&2
+    echo "entries listed: $(wc -l <<< "${listing}")" >&2
+    ply_entries="$(grep -i 'plymouth' <<< "${listing}" || true)"
+    echo "entries matching plymouth: $(wc -l <<< "${ply_entries}")" >&2
+    printf '%s\n' "${ply_entries}" | head -40 >&2 || true
+    echo "---" >&2
+    lib_entries="$(grep 'libply' <<< "${listing}" || true)"
+    echo "entries matching libply: $(wc -l <<< "${lib_entries}")" >&2
+    printf '%s\n' "${lib_entries}" | head -20 >&2 || true
+    echo "---" >&2
+
+    if ! initrd_has 'usr/share/plymouth/themes/hexagon'; then
+        echo "ERROR: Plymouth theme 'hexagon' is missing from ${initrd}" >&2
+        exit 1
+    fi
+
+    # The theme alone is not enough: plymouthd needs the script plugin, a
+    # renderer and its own shared libraries to draw it. Report without failing
+    # the build, so the facts are in the log even when everything is fine.
+    for f in 'plymouth/script.so' 'plymouth/renderers/' 'plymouthd' 'libply'; do
+        initrd_has "${f}" \
+            || echo "WARNING: ${f} not found in ${initrd} - the splash may fall back to the text theme" >&2
+    done
+done
+
+# ---- Enable podman socket ----
+systemctl enable podman.socket
+
+# ---- Clean up DNF cache to reduce image size ----
+dnf5 -y clean all
+rm -rf /run/dnf /run/selinux-policy /var/lib/dnf

@@ -1,0 +1,5 @@
+[daemon]
+Theme=hexagon
+ShowDelay=0
+DeviceTimeout=8
+UseSimpledrmNoluks=1

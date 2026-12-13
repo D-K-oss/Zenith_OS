@@ -1,0 +1,40 @@
+name: zenith-os
+description: Il punto più alto dell'esperienza Linux. Un sistema operativo immutabile e minimale.
+
+# NOTE: the image is built from the Containerfile, not from this recipe.
+# It is kept in sync as documentation of the configuration contract.
+base-image: quay.io/fedora/fedora-bootc
+image-version: 44
+
+modules:
+  - type: files
+    files:
+      - usr: /usr
+
+  - type: rpm-ostree
+    install:
+      - fastfetch
+      - git
+      - curl
+      - tmux
+      - flatpak
+
+  - type: default-flatpaks
+    notify: true
+    install:
+      - org.mozilla.firefox
+
+  - type: gsettings
+    profile: user
+    schemas:
+      - schema: org.gnome.desktop.background
+        keys:
+          picture-uri: "'file:///usr/share/backgrounds/zenith/default-dark.png'"
+          picture-uri-dark: "'file:///usr/share/backgrounds/zenith/default-dark.png'"
+
+  # Questo script cambia il nome nel Bootloader (Menu GRUB) all'avvio del PC
+  - type: script
+    snippets:
+      - |
+        echo "Personalizzazione del Bootloader per Zenith OS..."
+        sed -i 's/Fedora/'"Zenith OS"'/g' /usr/share/anaconda/boot/grub.cfg 2>/dev/null || true
