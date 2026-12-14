@@ -1,6 +1,10 @@
 export image_name := env("Zenith_OS", "Zenith_OS") # output image name, usually same as repo name, change as needed
 export default_tag := env("DEFAULT_TAG", "latest")
-export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder:latest")
+# Pinned to the last known-good bootc-image-builder: the 2026-12-07+ :latest
+# images ship rpm 4.19.1.1-30.el10, which fails to install Fedora packages
+# (they carry IMA signature tags 274/275) and breaks every anaconda-iso build.
+# See https://github.com/osbuild/image-builder/issues/2879
+export bib_image := env("BIB_IMAGE", "quay.io/centos-bootc/bootc-image-builder@sha256:a829b782ecee4764edcac472d5672a76f20002143618fcfbd17dc1cc7319e642")
 
 alias build-vm := build-qcow2
 alias rebuild-vm := rebuild-qcow2

@@ -27,7 +27,12 @@ env:
   IMAGE_NAME: ${{ github.event.repository.name }}
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"
   DEFAULT_TAG: "latest"
-  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder:latest"
+  # Pinned to the last known-good bootc-image-builder. The 2026-12-07+ :latest
+  # images ship rpm 4.19.1.1-30.el10, which fails with
+  # "error: error reading from file sha256:..." while installing the Fedora
+  # packages of the anaconda-iso build, and breaks every ISO. See
+  # https://github.com/osbuild/image-builder/issues/2879
+  BIB_IMAGE: "quay.io/centos-bootc/bootc-image-builder@sha256:a829b782ecee4764edcac472d5672a76f20002143618fcfbd17dc1cc7319e642"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
