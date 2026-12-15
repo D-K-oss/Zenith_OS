@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: 0c316a3baca07709edf3bb45f72d6f194a995c52)successfully downloaded text file (SHA: ae6ca89bb2bd1b7f0f22e557782b7f9c28b94d42)successfully downloaded text file (SHA: 0987b8b8e13f10e08bf379e3028d1a9a25067114)# Allow build scripts to be referenced without being copied into the final image
+# Allow build scripts to be referenced without being copied into the final image
 FROM scratch AS ctx
 COPY build_files /
 COPY branding /branding

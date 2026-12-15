@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: c9ad957e6abf358461cd88c5a8c3d460f77e4020)#!/bin/bash
+#!/bin/bash
 
 set -euo pipefail
 
