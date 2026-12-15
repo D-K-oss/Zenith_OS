@@ -1,4 +1,4 @@
-successfully downloaded text file (SHA: 0987b8b8e13f10e08bf379e3028d1a9a25067114)# Allow build scripts to be referenced without being copied into the final image
+successfully downloaded text file (SHA: ae6ca89bb2bd1b7f0f22e557782b7f9c28b94d42)successfully downloaded text file (SHA: 0987b8b8e13f10e08bf379e3028d1a9a25067114)# Allow build scripts to be referenced without being copied into the final image
 FROM scratch AS ctx
 COPY build_files /
 COPY branding /branding
@@ -44,12 +44,20 @@ RUN ln -sf ../usr/lib/os-release /etc/os-release
 # exists on a plain fedora-bootc base, so every login shell printed
 #   /etc/profile.d/brew.sh: line 6: .../bin/brew: Permission denied
 # It also pulled in an extra image layer for nothing.
+#
+# build.sh is run through an explicit interpreter: it is committed with mode
+# 100644 (the git blob is not executable), and executing it directly would
+# fail the whole build with "permission denied" / buildah exit 126.
+# expects a linuxbrew user with /home/linuxbrew/.linuxbrew, neither of which
+# exists on a plain fedora-bootc base, so every login shell printed
+#   /etc/profile.d/brew.sh: line 6: .../bin/brew: Permission denied
+# It also pulled in an extra image layer for nothing.
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
-    /ctx/build.sh
+    /usr/bin/bash /ctx/build.sh
 
 ### KERNEL ARGUMENTS
 ## bootc owns the bootloader entries, so `splash` has to be declared here instead of
