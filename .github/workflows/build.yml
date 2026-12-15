@@ -1,4 +1,4 @@
----
+successfully downloaded text file (SHA: f03c6528023298c01f76682b1d4af767e8536175)---
 name: Build container image
 on:
   pull_request:
@@ -91,6 +91,19 @@ jobs:
             containers.bootc=1
           sep-tags: " "
           sep-annotations: " "
+
+      # Temporary diagnostics: this step's output is short, so it survives
+      # GitHub's 4096 character annotation limit and tells us why the RUN of
+      # build.sh fails. Remove once the root cause is known.
+      - name: Diagnose build environment
+        run: |
+          echo "== bash inside the base image =="
+          podman run --rm --entrypoint /bin/sh quay.io/fedora/fedora-bootc:44 -c 'ls -l /bin/bash; ls -l /usr/bin/bash; command -v bash' || echo "PODMAN CHECK FAILED"
+          echo "== build.sh =="
+          bash -n build_files/build.sh && echo "build.sh: syntax OK"
+          head -3 build_files/build.sh
+          echo "== Containerfile build.sh invocation =="
+          grep -n "build.sh" Containerfile
 
       - name: Build Image
         id: build_image
