@@ -1,4 +1,4 @@
-# Allow build scripts to be referenced without being copied into the final image
+successfully downloaded text file (SHA: 0987b8b8e13f10e08bf379e3028d1a9a25067114)# Allow build scripts to be referenced without being copied into the final image
 FROM scratch AS ctx
 COPY build_files /
 COPY branding /branding
@@ -39,17 +39,17 @@ RUN ln -sf ../usr/lib/os-release /etc/os-release
 ## make modifications desired in your image and install packages by modifying the build.sh script
 ## the following RUN directive does all the things required to run "build.sh" as recommended.
 
-# Copy Homebrew files from the brew image and enable the timers that keep it up to date.
-COPY --from=ghcr.io/ublue-os/brew:latest /system_files /
+# No Homebrew layer here: the ublue brew image ships /etc/profile.d/brew.sh and
+# expects a linuxbrew user with /home/linuxbrew/.linuxbrew, neither of which
+# exists on a plain fedora-bootc base, so every login shell printed
+#   /etc/profile.d/brew.sh: line 6: .../bin/brew: Permission denied
+# It also pulled in an extra image layer for nothing.
 
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
     --mount=type=tmpfs,dst=/tmp \
-    /ctx/build.sh && \
-    /usr/bin/systemctl preset brew-setup.service && \
-    /usr/bin/systemctl preset brew-update.timer && \
-    /usr/bin/systemctl preset brew-upgrade.timer
+    /ctx/build.sh
 
 ### KERNEL ARGUMENTS
 ## bootc owns the bootloader entries, so `splash` has to be declared here instead of

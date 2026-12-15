@@ -1,4 +1,4 @@
-#!/bin/bash
+successfully downloaded text file (SHA: c9ad957e6abf358461cd88c5a8c3d460f77e4020)#!/bin/bash
 
 set -euo pipefail
 
@@ -162,6 +162,18 @@ systemctl mask dnf-makecache.timer man-db.timer || true
 # VirtualBox guest drivers keep the image usable out of the box in VMs.
 mkdir -p /etc/dracut.conf.d
 echo 'add_drivers+=" vboxvideo "' > /etc/dracut.conf.d/vbox.conf
+
+# ---- ROOT HOME ----
+# In a bootc image /root is a symlink to /var/roothome, and /var/roothome is
+# created at runtime by systemd-tmpfiles, so it does not exist in the image.
+# That leaves /root dangling, and the Anaconda installer crashes at the very
+# end of the install with:
+#   [Errno 2] No such file or directory: '/mnt/sysroot/root/anaconda-ks.cfg'
+# (Anaconda records the kickstart to /root of the installed system). Creating
+# the directory here makes the deployed system have a resolvable /root.
+mkdir -p /var/roothome
+chown root:root /var/roothome
+chmod 700 /var/roothome
 
 # ---- INITRAMFS (must run last) ----
 # Regenerate the initramfs only after the plymouth theme is in place and the
