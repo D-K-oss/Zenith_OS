@@ -175,6 +175,13 @@ mkdir -p /var/roothome
 chown root:root /var/roothome
 chmod 700 /var/roothome
 
+# Fail loudly rather than shipping another image that breaks the installer.
+if [ ! -d /root ]; then
+    echo "ERROR: /root does not resolve to a directory - the Anaconda installer" >&2
+    echo "       will not be able to write /mnt/sysroot/root/anaconda-ks.cfg" >&2
+    exit 1
+fi
+
 # ---- INITRAMFS (must run last) ----
 # Regenerate the initramfs only after the plymouth theme is in place and the
 # default theme is selected, otherwise the splash is baked without our theme.
