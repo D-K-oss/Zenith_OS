@@ -24,13 +24,13 @@ sed -i '/^\[main\]/a install_weak_deps=False' /etc/dnf/dnf.conf
 # avengemedia/danklinux carries the DMS runtime stack (quickshell, dgop,
 # matugen, danksearch) and the dms-greeter greeter; avengemedia/dms carries
 # DankMaterialShell itself. dms-greeter only lives in the danklinux repo.
-curl --output-dir "/etc/yum.repos.d/" \
+curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
     --remote-name "https://copr.fedorainfracloud.org/coprs/avengemedia/danklinux/repo/fedora-${FEDORA_VERSION}/avengemedia-danklinux-fedora-${FEDORA_VERSION}.repo"
 
-curl --output-dir "/etc/yum.repos.d/" \
+curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
     --remote-name "https://copr.fedorainfracloud.org/coprs/avengemedia/dms/repo/fedora-${FEDORA_VERSION}/avengemedia-dms-fedora-${FEDORA_VERSION}.repo"
 
-curl --output-dir "/etc/yum.repos.d/" \
+curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
     --remote-name "https://copr.fedorainfracloud.org/coprs/monkeygold/nautilus-open-any-terminal/repo/fedora-${FEDORA_VERSION}/monkeygold-nautilus-open-any-terminal-fedora-${FEDORA_VERSION}.repo"
 
 # --- System apps ------------------------------------------------------------
@@ -38,7 +38,7 @@ curl --output-dir "/etc/yum.repos.d/" \
 # plymouth-set-default-theme, which dracut's plymouth module needs to decide
 # which theme to bake into the initramfs; without it dracut silently skips
 # plymouth altogether.
-dnf -y install \
+dnf -q -y install \
     fastfetch \
     nautilus kitty mpv gnome-terminal gnome-system-monitor \
     niri swaybg \
@@ -55,7 +55,7 @@ dnf -y install \
 # solvable when the two quickshell variants replace each other.
 # dgop/matugen/danksearch/acl are only Suggests of dms/dms-greeter, and
 # install_weak_deps=False is on, so they are installed explicitly.
-dnf -y install --allowerasing \
+dnf -q -y install --allowerasing \
     quickshell \
     dgop matugen danksearch \
     dms dms-cli dms-greeter \
