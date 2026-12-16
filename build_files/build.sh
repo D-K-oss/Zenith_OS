@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Zenith OS ??? image build script
+# Zenith OS — image build script
 #
 # Runs inside the container build. The whole rootfs is still writable here;
 # /usr only becomes read-only once the image is deployed on a machine.
@@ -170,7 +170,15 @@ fi
 
 greeter_anchor='<?xml version="1.0" encoding="UTF-8" standalone="no"?>'
 greeter_start="$(grep -aboF "${greeter_anchor}" "${greeter_bin}" | head -1 | cut -d: -f1)"
-greeter_end="$(grep -aboF '</svg>' "${greeter_bin}" | head -1 | cut -d: -f1)"
+
+# The slot is the SVG that starts at the anchor, so its terminator is the first
+# </svg> at or after the anchor. Taking the first one in the whole file instead
+# produced a negative slot length once (end before start), which is how this
+# failed before: an </svg> matched somewhere earlier in the binary and the
+# arithmetic went backwards.
+greeter_all_ends="$(grep -aboF '</svg>' "${greeter_bin}" | cut -d: -f1)"
+greeter_end="$(printf '%s\n' "${greeter_all_ends}" \
+    | awk -v s="${greeter_start:-0}" '($1 + 0) >= (s + 0) { print $1; exit }')"
 
 if [ -z "${greeter_start}" ] || [ -z "${greeter_end}" ]; then
     echo "ERROR: could not locate the embedded greeter logo in ${greeter_bin}." >&2
@@ -185,6 +193,10 @@ greeter_logo_len="$(stat -c '%s' "${greeter_logo}")"
 if [ "${greeter_logo_len}" -gt "${greeter_slot_len}" ]; then
     echo "ERROR: greeter logo (${greeter_logo_len} B) does not fit the" >&2
     echo "       ${greeter_slot_len} B slot embedded in dms-greeter." >&2
+    echo "       binary:  $(stat -c '%s bytes, %n' "${greeter_bin}")" >&2
+    echo "       package: $(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' dms-greeter 2>/dev/null || echo 'not from an rpm')" >&2
+    echo "       anchors: xml at ${greeter_start} ($(printf '%s\n' "${greeter_all_ends}" | wc -l) </svg> in the file)" >&2
+    echo "       svg at:  $(printf '%s\n' "${greeter_all_ends}" | head -5 | tr '\n' ' ')" >&2
     exit 1
 fi
 
