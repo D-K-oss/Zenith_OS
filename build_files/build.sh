@@ -175,6 +175,23 @@ mkdir -p /var/roothome
 chown root:root /var/roothome
 chmod 700 /var/roothome
 
+# /root must not be an ABSOLUTE symlink. An absolute target is resolved by the
+# Anaconda installer against its own root rather than the mounted target, so
+# opening /mnt/sysroot/root/anaconda-ks.cfg follows the link to /var/roothome
+# on the installer's filesystem and fails with Errno 2, even though Anaconda has
+# just created /mnt/sysroot/var/roothome itself. Rewrite it as a relative
+# symlink, which resolves inside /mnt/sysroot.
+if [ -L /root ]; then
+    _root_target="$(readlink /root || true)"
+    case "${_root_target}" in
+        /*)
+            rm -f /root
+            ln -s "${_root_target#/}" /root
+            echo "normalized /root: -> $(readlink /root) (was ${_root_target})" >&2
+            ;;
+    esac
+fi
+
 # Fail loudly rather than shipping another image that breaks the installer.
 if [ ! -d /root ]; then
     echo "ERROR: /root does not resolve to a directory - the Anaconda installer" >&2
