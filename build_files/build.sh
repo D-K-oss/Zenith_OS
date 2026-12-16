@@ -187,8 +187,11 @@ fi
 # default theme is selected, otherwise the splash is baked without our theme.
 # /root is a symlink to /var/roothome in bootc images and dracut-install
 # follows it, so it has to be a real directory while dracut runs.
+ROOT_SYMLINK_TARGET=""
 RESTORE_ROOT_SYMLINK=0
 if [ -L /root ]; then
+    # Remember the original target: it has to be restored unchanged, see below.
+    ROOT_SYMLINK_TARGET="$(readlink /root)"
     rm -f /root
     mkdir -p /root
     RESTORE_ROOT_SYMLINK=1
@@ -227,7 +230,12 @@ done
 
 if [ "${RESTORE_ROOT_SYMLINK}" = "1" ]; then
     rm -rf /root
-    ln -s /var/roothome /root
+    # The symlink target MUST stay whatever the base image used. An absolute
+    # "/var/roothome" is resolved by the Anaconda installer against its own
+    # root instead of the mounted target, and the install dies with
+    #   [Errno 2] No such file or directory: '/mnt/sysroot/root/anaconda-ks.cfg'
+    # even though Anaconda has just created /mnt/sysroot/var/roothome itself.
+    ln -s "${ROOT_SYMLINK_TARGET:-var/roothome}" /root
 fi
 
 # Fail the build loudly if the theme did not make it into the initramfs: a

@@ -2,19 +2,6 @@
 contents = """
 %post --erroronfail
 set -e
-# Anaconda records the kickstart to /root of the system it is installing
-# (/mnt/sysroot/root/anaconda-ks.cfg). The payload here is ostreecontainer, so
-# the target is an ostree/bootc deployment where /root is a symlink to
-# /var/roothome - and /var is runtime state that is not carried over from the
-# image, so the symlink dangles and the install dies with
-#   [Errno 2] No such file or directory: '/mnt/sysroot/root/anaconda-ks.cfg'
-# Make /root resolve before the installer reaches that step. This runs before
-# the "Storing configuration" task, so it is early enough.
-if [ ! -d /root ]; then
-    rm -f /root
-    mkdir -p /root
-    chmod 700 /root
-fi
 bootc switch --mutate-in-place --transport registry ghcr.io/d-k-oss/zenith_os:latest
 %end
 """
