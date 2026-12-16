@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Zenith OS — image build script
+# Zenith OS ??? image build script
 #
 # Runs inside the container build. The whole rootfs is still writable here;
 # /usr only becomes read-only once the image is deployed on a machine.
