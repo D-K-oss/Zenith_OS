@@ -98,10 +98,12 @@ jobs:
       # cut off. Pulling first leaves the Build Image annotation free for it.
       - name: Pre-pull base images
         run: |
-          grep -E '^FROM' Containerfile | awk '{print $2}' | while read -r image; do
-            echo "Pulling ${image}"
-            podman pull "${image}"
-          done
+          grep -E '^FROM ' Containerfile | awk '{print $2}' \
+            | grep -vx 'scratch' | sort -u \
+            | while read -r image; do
+                echo "Pulling ${image}"
+                podman pull "${image}"
+              done
 
       - name: Build Image
         id: build_image
