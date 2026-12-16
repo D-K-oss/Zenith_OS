@@ -104,14 +104,28 @@ flatpak remotes --system | grep -q '^flathub'
 mkdir -p /etc/fastfetch
 mkdir -p /usr/share/backgrounds/zenith
 mkdir -p /usr/share/pixmaps
-mkdir -p /usr/share/quickshell/dms/assets /usr/share/quickshell/dms-greeter/assets
 mkdir -p /usr/share/plymouth/themes/spinner
+mkdir -p /usr/share/quickshell/dms-greeter/assets
 
 cp -f /ctx/branding/logo.png /usr/share/plymouth/themes/spinner/watermark.png
 cp -f /ctx/branding/logo.png /usr/share/pixmaps/zenith-logo.png
 cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/pixmaps/zenith-logo.svg
-cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/quickshell/dms/assets/danklogonormal.svg
-cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/quickshell/dms-greeter/assets/danklogonormal.svg
+
+# DankMaterialShell ships its logo assets inside /usr/share/quickshell/dms
+# (DankCommon/assets and Modules/Greetd/assets), NOT in a dms/assets folder -
+# writing that old path just created an unused directory, which is why the Dank
+# penguin kept showing up. Replace every danklogo* asset the package actually
+# ships, wherever it ships it, so the exact path does not matter.
+dms_logo_replaced=0
+while IFS= read -r f; do
+    cp -f /ctx/branding/bootlogo_zenith.svg "${f}"
+    dms_logo_replaced=$((dms_logo_replaced + 1))
+    echo "replaced DMS logo asset: ${f}" >&2
+done < <(find /usr/share/quickshell -type f -name 'danklogo*' 2>/dev/null || true)
+
+if [ "${dms_logo_replaced}" -eq 0 ]; then
+    echo "WARNING: no danklogo* asset found under /usr/share/quickshell - the DMS logo may still be the default" >&2
+fi
 
 # Wallpapers: themable set, dark is the default.
 cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png
