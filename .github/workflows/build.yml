@@ -92,25 +92,29 @@ jobs:
           sep-tags: " "
           sep-annotations: " "
 
-# TEMPORARY DIAGNOSTIC: run buildah directly and capture its output,
-      # because GitHub caps the check-run annotation at 4096 chars and the base
-      # image pull fills that budget, hiding the actual error. The log is
-      # written to a file and only the tail is echoed on failure.
-      - name: Build Image (diagnostic)
-        id: build_image
-        continue-on-error: true
+      # Pre-pull the base image in its own step. GitHub caps each check-run
+      # annotation at 4096 characters and the pull of the base image alone
+      # fills that budget, so the real error from the build itself used to be
+      # cut off. Pulling first leaves the Build Image annotation free for it.
+      - name: Pre-pull base images
         run: |
-          set -o pipefail
-          mapfile -t TAGS <<< "${{ steps.metadata.outputs.tags }}"
-          buildah bud \
-            --pull=newer \
-            --format docker \
-            $(printf -- '--tag %s ' "${TAGS[@]}") \
-            . > /tmp/build-image.log 2>&1
-          rc=$?
-          echo "buildah exit code: ${rc}"
-          tail -80 /tmp/build-image.log
-          exit "${rc}"
+          grep -E '^FROM' Containerfile | awk '{print $2}' | while read -r image; do
+            echo "Pulling ${image}"
+            podman pull "${image}"
+          done
+
+      - name: Build Image
+        id: build_image
+        uses: redhat-actions/buildah-build@7a95fa7ee0f02d552a32753e7414641a04307056 # v2
+        with:
+          containerfiles: |
+            ./Containerfile
+          # Postfix image name with -custom to make it a little more descriptive
+          # Syntax: https://docs.github.com/en/actions/learn-github-actions/expressions#format
+          image: ${{ env.IMAGE_NAME }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          oci: false
       # Rechunk is a script that we use on Universal Blue to make sure there isnt a single huge layer when your image gets published.
       # This does not make your image faster to download, just provides better resumability and fixes a few errors.
       # Documentation for Rechunk is provided on their github repository at https://github.com/hhd-dev/rechunk
