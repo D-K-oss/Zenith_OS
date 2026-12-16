@@ -105,18 +105,26 @@ jobs:
                 podman pull "${image}"
               done
 
+      # TEMPORARY DIAGNOSTIC: capture buildah's output to a file and echo only
+      # the tail. GitHub caps the check-run annotation at 4096 characters and
+      # the package download alone blows past it, so the error is otherwise
+      # invisible. --pull=never because the base image was pre-pulled.
       - name: Build Image
         id: build_image
-        uses: redhat-actions/buildah-build@7a95fa7ee0f02d552a32753e7414641a04307056 # v2
-        with:
-          containerfiles: |
-            ./Containerfile
-          # Postfix image name with -custom to make it a little more descriptive
-          # Syntax: https://docs.github.com/en/actions/learn-github-actions/expressions#format
-          image: ${{ env.IMAGE_NAME }}
-          tags: ${{ steps.metadata.outputs.tags }}
-          labels: ${{ steps.metadata.outputs.labels }}
-          oci: false
+        run: |
+          set -o pipefail
+          mapfile -t TAGS <<< "${{ steps.metadata.outputs.tags }}"
+          mapfile -t LABELS <<< "${{ steps.metadata.outputs.labels }}"
+          buildah bud \\
+            --pull=never \\
+            --format docker \\
+            $(printf -- '--tag %s ' "${TAGS[@]}") \\
+            $(printf -- '--label %s ' "${LABELS[@]}") \\
+            . > /tmp/build-image.log 2>&1
+          rc=$?
+          echo "=== buildah exit code: ${rc} ==="
+          tail -70 /tmp/build-image.log
+          exit "${rc}"
       # Rechunk is a script that we use on Universal Blue to make sure there isnt a single huge layer when your image gets published.
       # This does not make your image faster to download, just provides better resumability and fixes a few errors.
       # Documentation for Rechunk is provided on their github repository at https://github.com/hhd-dev/rechunk
