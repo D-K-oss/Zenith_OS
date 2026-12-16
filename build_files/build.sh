@@ -197,6 +197,9 @@ if [ "${greeter_logo_len}" -gt "${greeter_slot_len}" ]; then
     echo "       package: $(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' dms-greeter 2>/dev/null || echo 'not from an rpm')" >&2
     echo "       anchors: xml at ${greeter_start} ($(printf '%s\n' "${greeter_all_ends}" | wc -l) </svg> in the file)" >&2
     echo "       svg at:  $(printf '%s\n' "${greeter_all_ends}" | head -5 | tr '\n' ' ')" >&2
+    # The head of the slot, base64: the root element and its viewBox are in the
+    # first few hundred bytes, which is what a replacement has to match.
+    echo "       slot head: $(dd if="${greeter_bin}" bs=1 skip="${greeter_start}" count=900 2>/dev/null | base64 -w0)" >&2
     exit 1
 fi
 
