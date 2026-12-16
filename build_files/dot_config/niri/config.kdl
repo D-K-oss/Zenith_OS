@@ -635,7 +635,7 @@ binds {
 
     Mod+MouseMiddle { close-window; }
 
-    Mod+E { spawn "nautilus"; }
+    Mod+E { spawn "dolphin"; }
     Mod+Return { spawn "kitty"; }
 }
 include "dms/binds.kdl"

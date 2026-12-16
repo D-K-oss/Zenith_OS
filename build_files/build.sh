@@ -16,6 +16,22 @@ set -euo pipefail
 
 FEDORA_VERSION="$(rpm -E %fedora)"
 
+# dnf writes its progress and its error text to the same stream, and the build
+# log is capped at 4096 characters by the annotation, so a failing transaction
+# has been cut off in the middle of the download every time. Run it into a file
+# and print only the tail when it fails.
+dnf_run() {
+    local log
+    log="$(mktemp /tmp/dnf-XXXXXX.log)"
+    if ! dnf "$@" >"${log}" 2>&1; then
+        echo "--- dnf FAILED: dnf $* ---"
+        tail -60 "${log}"
+        rm -f "${log}"
+        exit 1
+    fi
+    rm -f "${log}"
+}
+
 # --- DNF tuning: fewer, faster and lighter transactions --------------------
 sed -i '/^\[main\]/a max_parallel_downloads=10' /etc/dnf/dnf.conf
 sed -i '/^\[main\]/a install_weak_deps=False' /etc/dnf/dnf.conf
@@ -30,17 +46,14 @@ curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
 curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
     --remote-name "https://copr.fedorainfracloud.org/coprs/avengemedia/dms/repo/fedora-${FEDORA_VERSION}/avengemedia-dms-fedora-${FEDORA_VERSION}.repo"
 
-curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
-    --remote-name "https://copr.fedorainfracloud.org/coprs/monkeygold/nautilus-open-any-terminal/repo/fedora-${FEDORA_VERSION}/monkeygold-nautilus-open-any-terminal-fedora-${FEDORA_VERSION}.repo"
-
 # --- System apps ------------------------------------------------------------
 # One transaction, one layer. plymouth-scripts is what ships
 # plymouth-set-default-theme, which dracut's plymouth module needs to decide
 # which theme to bake into the initramfs; without it dracut silently skips
 # plymouth altogether.
-dnf -q -y install \
+dnf_run -q -y install \
     fastfetch \
-    nautilus kitty mpv gnome-terminal gnome-system-monitor \
+    dolphin kitty mpv gnome-terminal gnome-system-monitor \
     niri swaybg \
     plymouth plymouth-plugin-script plymouth-scripts plymouth-theme-spinner \
     dconf fontconfig dejavu-sans-fonts \
@@ -55,12 +68,11 @@ dnf -q -y install \
 # solvable when the two quickshell variants replace each other.
 # dgop/matugen/danksearch/acl are only Suggests of dms/dms-greeter, and
 # install_weak_deps=False is on, so they are installed explicitly.
-dnf -q -y install --allowerasing \
+dnf_run -q -y install --allowerasing \
     quickshell \
     dgop matugen danksearch \
     dms dms-cli dms-greeter \
-    greetd acl \
-    nautilus-open-any-terminal
+    greetd acl
 
 glib-compile-schemas /usr/share/glib-2.0/schemas
 

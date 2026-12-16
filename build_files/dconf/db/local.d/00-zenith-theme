@@ -19,6 +19,3 @@ theme-name='freedesktop'
 
 [org/gnome/desktop/a11y]
 always-show-universal-access-status=false
-
-[com/github/stunkymonkey/nautilus-open-any-terminal]
-terminal='kitty'
