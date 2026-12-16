@@ -134,6 +134,67 @@ for f in "${dms_logo_assets[@]}"; do
     echo "replaced DMS logo asset: ${f}" >&2
 done
 
+# ---- GREETER LOGO ----
+# dms-greeter embeds its own copy of the DMS QML tree (dist/...) inside the
+# binary and, per its README, the unpacked cache under /var/cache/dms-greeter
+# is "verified against the binary on every start, so editing the unpacked
+# files has no effect". Replacing the assets under /usr/share/quickshell
+# therefore fixes the shell but NOT the greeter: the greeter keeps showing the
+# Dank penguin from its own embedded dist/assets/danklogonormal.svg.
+#
+# That file is stored uncompressed in the binary, so it can be replaced in
+# place. The replacement must be exactly the same length as the slot, because
+# the whole embedded blob is one contiguous region of the executable and
+# shifting the offsets would corrupt everything after it.
+#
+# The slot is filled with a small PNG (Qt's QImageReader sniffs the format from
+# the contents, not from the .svg name) rendered on a canvas with the original
+# SVG's aspect ratio, so the greeter's fixed Image geometry is still filled.
+greeter_bin=/usr/bin/dms-greeter
+if [ ! -f "${greeter_bin}" ]; then
+    echo "ERROR: ${greeter_bin} not found - the greeter would keep the default logo." >&2
+    exit 1
+fi
+
+greeter_anchor='<?xml version="1.0" encoding="UTF-8" standalone="no"?>'
+greeter_start="$(grep -aboF "${greeter_anchor}" "${greeter_bin}" | head -1 | cut -d: -f1)"
+greeter_end="$(grep -aboF '</svg>' "${greeter_bin}" | head -1 | cut -d: -f1)"
+
+if [ -z "${greeter_start}" ] || [ -z "${greeter_end}" ]; then
+    echo "ERROR: could not locate the embedded greeter logo in ${greeter_bin}." >&2
+    echo "       The dms-greeter package probably changed its embedded asset." >&2
+    exit 1
+fi
+
+greeter_slot_len=$(( greeter_end + 6 - greeter_start ))
+greeter_logo=/ctx/branding/greeter-logo.png
+greeter_logo_len="$(stat -c '%s' "${greeter_logo}")"
+
+if [ "${greeter_logo_len}" -gt "${greeter_slot_len}" ]; then
+    echo "ERROR: greeter logo (${greeter_logo_len} B) does not fit the" >&2
+    echo "       ${greeter_slot_len} B slot embedded in dms-greeter." >&2
+    exit 1
+fi
+
+# Patch in place, keeping the total binary size identical: write the logo at
+# the slot start, then zero-fill the remainder of the slot.
+size_before="$(stat -c '%s' "${greeter_bin}")"
+dd if="${greeter_logo}" of="${greeter_bin}" bs=1 seek="${greeter_start}" conv=notrunc 2>/dev/null
+dd if=/dev/zero of="${greeter_bin}" bs=1 \
+    seek=$(( greeter_start + greeter_logo_len )) \
+    count=$(( greeter_slot_len - greeter_logo_len )) conv=notrunc 2>/dev/null
+size_after="$(stat -c '%s' "${greeter_bin}")"
+
+if [ "${size_before}" != "${size_after}" ]; then
+    echo "ERROR: patching ${greeter_bin} changed its size (${size_before} -> ${size_after})." >&2
+    exit 1
+fi
+if grep -qaboF "${greeter_anchor}" "${greeter_bin}"; then
+    echo "ERROR: the embedded greeter logo was not replaced." >&2
+    exit 1
+fi
+echo "patched greeter logo: ${greeter_bin} at offset ${greeter_start} (${greeter_slot_len} B slot, ${greeter_logo_len} B logo)" >&2
+
 # Wallpapers: themable set, dark is the default.
 cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png
 cp -f /ctx/branding/wallpaper-dark.png  /usr/share/backgrounds/zenith/default-dark.png
