@@ -116,16 +116,23 @@ cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/pixmaps/zenith-logo.svg
 # writing that old path just created an unused directory, which is why the Dank
 # penguin kept showing up. Replace every danklogo* asset the package actually
 # ships, wherever it ships it, so the exact path does not matter.
-dms_logo_replaced=0
-while IFS= read -r f; do
-    cp -f /ctx/branding/bootlogo_zenith.svg "${f}"
-    dms_logo_replaced=$((dms_logo_replaced + 1))
-    echo "replaced DMS logo asset: ${f}" >&2
-done < <(find /usr/share/quickshell -type f -name 'danklogo*' 2>/dev/null || true)
+# Use a bash glob rather than find(1): it needs no external binary and matches
+# at any depth, so a package update that moves the assets cannot silently
+# restore the default logo.
+shopt -s nullglob globstar
+dms_logo_assets=(/usr/share/quickshell/**/danklogo*)
 
-if [ "${dms_logo_replaced}" -eq 0 ]; then
-    echo "WARNING: no danklogo* asset found under /usr/share/quickshell - the DMS logo may still be the default" >&2
+if [ "${#dms_logo_assets[@]}" -eq 0 ]; then
+    echo "ERROR: no danklogo* asset found under /usr/share/quickshell -" >&2
+    echo "       the DankMaterialShell logo would stay the default. Check that the" >&2
+    echo "       dms package is installed and inspect its asset paths." >&2
+    exit 1
 fi
+
+for f in "${dms_logo_assets[@]}"; do
+    cp -f /ctx/branding/bootlogo_zenith.svg "${f}"
+    echo "replaced DMS logo asset: ${f}" >&2
+done
 
 # Wallpapers: themable set, dark is the default.
 cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png
