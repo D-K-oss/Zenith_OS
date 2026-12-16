@@ -123,29 +123,6 @@ cp -f /ctx/branding/logo.png /usr/share/plymouth/themes/spinner/watermark.png
 cp -f /ctx/branding/logo.png /usr/share/pixmaps/zenith-logo.png
 cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/pixmaps/zenith-logo.svg
 
-# DankMaterialShell ships its logo assets inside /usr/share/quickshell/dms
-# (DankCommon/assets and Modules/Greetd/assets), NOT in a dms/assets folder -
-# writing that old path just created an unused directory, which is why the Dank
-# penguin kept showing up. Replace every danklogo* asset the package actually
-# ships, wherever it ships it, so the exact path does not matter.
-# Use a bash glob rather than find(1): it needs no external binary and matches
-# at any depth, so a package update that moves the assets cannot silently
-# restore the default logo.
-shopt -s nullglob globstar
-dms_logo_assets=(/usr/share/quickshell/**/danklogo*)
-
-if [ "${#dms_logo_assets[@]}" -eq 0 ]; then
-    echo "ERROR: no danklogo* asset found under /usr/share/quickshell -" >&2
-    echo "       the DankMaterialShell logo would stay the default. Check that the" >&2
-    echo "       dms package is installed and inspect its asset paths." >&2
-    exit 1
-fi
-
-for f in "${dms_logo_assets[@]}"; do
-    cp -f /ctx/branding/bootlogo_zenith.svg "${f}"
-    echo "replaced DMS logo asset: ${f}" >&2
-done
-
 # ---- GREETER LOGO ----
 # dms-greeter embeds its own copy of the DMS QML tree (dist/...) inside the
 # binary and, per its README, the unpacked cache under /var/cache/dms-greeter
@@ -162,53 +139,132 @@ done
 # The slot is filled with a small PNG (Qt's QImageReader sniffs the format from
 # the contents, not from the .svg name) rendered on a canvas with the original
 # SVG's aspect ratio, so the greeter's fixed Image geometry is still filled.
+#
+# WHICH SVG IS THE LOGO. The binary carries several SVGs that all start with
+# the same XML declaration (a 100x20 "bank-note" icon, a 100x100 icon, ...), so
+# "the first anchor in the file" is NOT the logo: taking it gave a 2201 byte
+# slot, and taking the first </svg> in the file gave a negative one. The logo
+# is identified by CONTENT instead: dms ships assets/danklogonormal.svg on
+# disk and the greeter embeds a byte-identical copy of it, so the on-disk file
+# is matched against the binary. That is also why this section runs BEFORE the
+# DMS logo replacement below: it needs the pristine on-disk copy as the probe.
+shopt -s nullglob globstar
 greeter_bin=/usr/bin/dms-greeter
 if [ ! -f "${greeter_bin}" ]; then
     echo "ERROR: ${greeter_bin} not found - the greeter would keep the default logo." >&2
     exit 1
 fi
 
+greeter_logo=/ctx/branding/greeter-logo.png
+greeter_logo_len="$(stat -c '%s' "${greeter_logo}")"
+
+# Pristine on-disk copy of the greeter's own logo asset, shipped by dms.
+greeter_src=""
+for candidate in /usr/share/quickshell/**/danklogonormal.svg; do
+    if [ -f "${candidate}" ]; then
+        greeter_src="${candidate}"
+        break
+    fi
+done
+
 greeter_anchor='<?xml version="1.0" encoding="UTF-8" standalone="no"?>'
-greeter_start="$(grep -aboF "${greeter_anchor}" "${greeter_bin}" | head -1 | cut -d: -f1)"
 
-# The slot is the SVG that starts at the anchor, so its terminator is the first
-# </svg> at or after the anchor. Taking the first one in the whole file instead
-# produced a negative slot length once (end before start), which is how this
-# failed before: an </svg> matched somewhere earlier in the binary and the
-# arithmetic went backwards.
-greeter_all_ends="$(grep -aboF '</svg>' "${greeter_bin}" | cut -d: -f1)"
-greeter_end="$(printf '%s\n' "${greeter_all_ends}" \
-    | awk -v s="${greeter_start:-0}" '($1 + 0) >= (s + 0) { print $1; exit }')"
+mapfile -t greeter_starts < <(grep -aboF "${greeter_anchor}" "${greeter_bin}" | cut -d: -f1)
+mapfile -t greeter_ends < <(grep -aboF '</svg>' "${greeter_bin}" | cut -d: -f1)
 
-if [ -z "${greeter_start}" ] || [ -z "${greeter_end}" ]; then
+if [ "${#greeter_starts[@]}" -eq 0 ]; then
+    echo "ERROR: no ${greeter_anchor} found in ${greeter_bin} -" >&2
+    echo "       the greeter would keep the default logo. The dms-greeter" >&2
+    echo "       package probably changed its embedded asset." >&2
+    exit 1
+fi
+
+# Candidates: for every anchor the slot is the SVG that starts there, so its
+# terminator is the first </svg> at or after that anchor.
+greeter_slot_start=""
+greeter_slot_len=0
+greeter_how=""
+greeter_candidates=""
+
+for start in "${greeter_starts[@]}"; do
+    end=""
+    for e in "${greeter_ends[@]}"; do
+        if [ "${e}" -ge "${start}" ]; then
+            end="${e}"
+            break
+        fi
+    done
+    [ -n "${end}" ] || continue
+    len=$(( end + 6 - start ))
+    [ "${len}" -gt 0 ] || continue
+    greeter_candidates+="  anchor ${start} -> ${len} B slot"$'\n'
+
+    # Byte-identical prefix: this anchor is the asset that ships on disk.
+    if [ -n "${greeter_src}" ]; then
+        probe_len=256
+        [ "$(stat -c '%s' "${greeter_src}")" -ge "${probe_len}" ] \
+            || probe_len="$(stat -c '%s' "${greeter_src}")"
+        head -c "${probe_len}" "${greeter_src}" >/tmp/greeter-probe.bin
+        dd if="${greeter_bin}" bs=1 skip="${start}" count="${probe_len}" \
+            of=/tmp/greeter-slot-head.bin 2>/dev/null
+        if cmp -s /tmp/greeter-slot-head.bin /tmp/greeter-probe.bin; then
+            greeter_slot_start="${start}"
+            greeter_slot_len="${len}"
+            greeter_how="content match against ${greeter_src}"
+            break
+        fi
+    fi
+done
+rm -f /tmp/greeter-probe.bin /tmp/greeter-slot-head.bin
+
+# Fallback, when there is no pristine on-disk asset to match against: the
+# greeter's logo is by far the largest SVG the package embeds (everything else
+# is an icon of a few KB), so take the largest anchored slot and say so.
+if [ -z "${greeter_slot_start}" ]; then
+    for start in "${greeter_starts[@]}"; do
+        end=""
+        for e in "${greeter_ends[@]}"; do
+            if [ "${e}" -ge "${start}" ]; then
+                end="${e}"
+                break
+            fi
+        done
+        [ -n "${end}" ] || continue
+        len=$(( end + 6 - start ))
+        [ "${len}" -gt 0 ] || continue
+        if [ "${len}" -gt "${greeter_slot_len}" ]; then
+            greeter_slot_start="${start}"
+            greeter_slot_len="${len}"
+            greeter_how="largest embedded SVG (no on-disk original matched)"
+        fi
+    done
+fi
+
+if [ -z "${greeter_slot_start}" ]; then
     echo "ERROR: could not locate the embedded greeter logo in ${greeter_bin}." >&2
     echo "       The dms-greeter package probably changed its embedded asset." >&2
     exit 1
 fi
 
-greeter_slot_len=$(( greeter_end + 6 - greeter_start ))
-greeter_logo=/ctx/branding/greeter-logo.png
-greeter_logo_len="$(stat -c '%s' "${greeter_logo}")"
-
 if [ "${greeter_logo_len}" -gt "${greeter_slot_len}" ]; then
     echo "ERROR: greeter logo (${greeter_logo_len} B) does not fit the" >&2
-    echo "       ${greeter_slot_len} B slot embedded in dms-greeter." >&2
-    echo "       binary:  $(stat -c '%s bytes, %n' "${greeter_bin}")" >&2
-    echo "       package: $(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' dms-greeter 2>/dev/null || echo 'not from an rpm')" >&2
-    echo "       anchors: xml at ${greeter_start} ($(printf '%s\n' "${greeter_all_ends}" | wc -l) </svg> in the file)" >&2
-    echo "       svg at:  $(printf '%s\n' "${greeter_all_ends}" | head -5 | tr '\n' ' ')" >&2
-    # The head of the slot, base64: the root element and its viewBox are in the
-    # first few hundred bytes, which is what a replacement has to match.
-    echo "       slot head: $(dd if="${greeter_bin}" bs=1 skip="${greeter_start}" count=900 2>/dev/null | base64 -w0)" >&2
+    echo "       ${greeter_slot_len} B slot embedded in dms-greeter" >&2
+    echo "       (found by ${greeter_how})." >&2
+    echo "       logo:     ${greeter_logo} (${greeter_logo_len} B)" >&2
+    echo "       binary:   $(stat -c '%s bytes, %n' "${greeter_bin}")" >&2
+    echo "       package:  $(rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' dms-greeter 2>/dev/null || echo 'not from an rpm')" >&2
+    echo "       on-disk:  ${greeter_src:-none found under /usr/share/quickshell}" >&2
+    echo "       candidates (anchor -> slot):" >&2
+    printf '%s' "${greeter_candidates}" >&2
     exit 1
 fi
 
 # Patch in place, keeping the total binary size identical: write the logo at
 # the slot start, then zero-fill the remainder of the slot.
 size_before="$(stat -c '%s' "${greeter_bin}")"
-dd if="${greeter_logo}" of="${greeter_bin}" bs=1 seek="${greeter_start}" conv=notrunc 2>/dev/null
+dd if="${greeter_logo}" of="${greeter_bin}" bs=1 seek="${greeter_slot_start}" conv=notrunc 2>/dev/null
 dd if=/dev/zero of="${greeter_bin}" bs=1 \
-    seek=$(( greeter_start + greeter_logo_len )) \
+    seek=$(( greeter_slot_start + greeter_logo_len )) \
     count=$(( greeter_slot_len - greeter_logo_len )) conv=notrunc 2>/dev/null
 size_after="$(stat -c '%s' "${greeter_bin}")"
 
@@ -216,11 +272,41 @@ if [ "${size_before}" != "${size_after}" ]; then
     echo "ERROR: patching ${greeter_bin} changed its size (${size_before} -> ${size_after})." >&2
     exit 1
 fi
-if grep -qaboF "${greeter_anchor}" "${greeter_bin}"; then
-    echo "ERROR: the embedded greeter logo was not replaced." >&2
+
+# The logo is really in place when the slot now starts with the PNG signature.
+# Testing that the anchor disappeared from the whole binary is not enough: the
+# binary carries other SVGs with the same XML declaration.
+patched_head="$(dd if="${greeter_bin}" bs=1 skip="${greeter_slot_start}" count=8 2>/dev/null \
+    | od -An -v -tx1 | tr -d ' \n')"
+if [ "${patched_head}" != "89504e470d0a1a0a" ]; then
+    echo "ERROR: the embedded greeter logo was not replaced: the slot at" >&2
+    echo "       ${greeter_slot_start} starts with ${patched_head}." >&2
     exit 1
 fi
-echo "patched greeter logo: ${greeter_bin} at offset ${greeter_start} (${greeter_slot_len} B slot, ${greeter_logo_len} B logo)" >&2
+echo "patched greeter logo: ${greeter_bin} at offset ${greeter_slot_start} (${greeter_slot_len} B slot, ${greeter_logo_len} B logo, found by ${greeter_how})" >&2
+
+# ---- DANKMATERIALSHELL LOGO ASSETS ----
+# DankMaterialShell ships its logo assets inside /usr/share/quickshell/dms
+# (DankCommon/assets and Modules/Greetd/assets), NOT in a dms/assets folder -
+# writing that old path just created an unused directory, which is why the Dank
+# penguin kept showing up. Replace every danklogo* asset the package actually
+# ships, wherever it ships it, so the exact path does not matter.
+# Use a bash glob rather than find(1): it needs no external binary and matches
+# at any depth, so a package update that moves the assets cannot silently
+# restore the default logo.
+dms_logo_assets=(/usr/share/quickshell/**/danklogo*)
+
+if [ "${#dms_logo_assets[@]}" -eq 0 ]; then
+    echo "ERROR: no danklogo* asset found under /usr/share/quickshell -" >&2
+    echo "       the DankMaterialShell logo would stay the default. Check that the" >&2
+    echo "       dms package is installed and inspect its asset paths." >&2
+    exit 1
+fi
+
+for f in "${dms_logo_assets[@]}"; do
+    cp -f /ctx/branding/bootlogo_zenith.svg "${f}"
+    echo "replaced DMS logo asset: ${f}" >&2
+done
 
 # Wallpapers: themable set, dark is the default.
 cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png
