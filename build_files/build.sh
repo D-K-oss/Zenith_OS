@@ -243,6 +243,48 @@ if [ ! -f "${dms_logo_shape}" ]; then
 fi
 cp -f /ctx/branding/greeter-logo.js "${dms_logo_shape}"
 echo "replaced DMS wallpaper logo cubics: ${dms_logo_shape}" >&2
+# ---- SHELL UI: run the Dux shell from the branded tree --------------------
+# The dms CLI embeds its own copy of the shell and unpacks it at runtime into a
+# cache dir (shellfs, keyed by a .dankrev inside the tree). The packaged tree in
+# /usr/share/quickshell/dms - the one this build brands - is used only when the
+# shell is pointed at it: shellembed.go says "Customization goes through -c /
+# DMS_SHELL_DIR instead of editing the extraction", and the CLI root command
+# registers -c/--config as "Path to a UI config dir (containing shell.qml) to
+# use instead of the embedded UI (env: DMS_SHELL_DIR)". The greeter is already
+# pointed at its own tree with -c by the greetd command; the desktop shell is
+# not, which is why its logo never changed. Point every start path at the
+# branded tree: a drop-in on the packaged user unit, the niri autostart, and a
+# config-path symlink for anything that resolves the shell by name.
+mkdir -p /usr/lib/systemd/user/dms.service.d
+cat > /usr/lib/systemd/user/dms.service.d/10-zenith-shell-dir.conf << 'EOF'
+[Service]
+Environment=DMS_SHELL_DIR=/usr/share/quickshell/dms
+EOF
+
+mkdir -p /etc/xdg/quickshell
+ln -sfn /usr/share/quickshell/dms /etc/xdg/quickshell/dms
+echo "shell UI: DMS_SHELL_DIR and /etc/xdg/quickshell/dms -> /usr/share/quickshell/dms" >&2
+# ---- SHELL UI: run the Dux shell from the branded tree --------------------
+# The dms CLI embeds its own copy of the shell and unpacks it at runtime into a
+# cache dir (shellfs, keyed by a .dankrev inside the tree). The packaged tree in
+# /usr/share/quickshell/dms - the one this build brands - is used only when the
+# shell is pointed at it: shellembed.go says "Customization goes through -c /
+# DMS_SHELL_DIR instead of editing the extraction", and the CLI root command
+# registers -c/--config as "Path to a UI config dir (containing shell.qml) to
+# use instead of the embedded UI (env: DMS_SHELL_DIR)". The greeter is already
+# pointed at its own tree with -c by the greetd command; the desktop shell is
+# not, which is why its logo never changed. Point every start path at the
+# branded tree: a drop-in on the packaged user unit, the niri autostart, and a
+# config-path symlink for anything that resolves the shell by name.
+mkdir -p /usr/lib/systemd/user/dms.service.d
+cat > /usr/lib/systemd/user/dms.service.d/10-zenith-shell-dir.conf << 'EOF'
+[Service]
+Environment=DMS_SHELL_DIR=/usr/share/quickshell/dms
+EOF
+
+mkdir -p /etc/xdg/quickshell
+ln -sfn /usr/share/quickshell/dms /etc/xdg/quickshell/dms
+echo "shell UI: DMS_SHELL_DIR and /etc/xdg/quickshell/dms -> /usr/share/quickshell/dms" >&2
 
 # Wallpapers: themable set, dark is the default.
 cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png
