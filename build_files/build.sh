@@ -224,6 +224,25 @@ for f in "${dms_logo_assets[@]}"; do
     cp -f /ctx/branding/bootlogo_zenith.svg "${f}"
     echo "replaced DMS logo asset: ${f}" >&2
 done
+# ---- DMS WALLPAPER LOGO ----
+# Same trap as the greeter, on the shell side: the Material wallpaper is not an
+# image file, it is painted live by DCommon/Widgets/DMaterialWallpaper.qml, which
+# draws its "dankLogo" layer from the bezier cubics in
+# DCommon/Widgets/DLogoShape.js. The assets replaced above are what the
+# launcher, the notifications and the search actually read from disk, so they
+# matter, but the wallpaper (and every other Material shape that reuses
+# "dankLogo") comes from that JS. Same cubics as the greeter, so the mark is
+# identical in both places. The shell reads the file at start, so a restart of
+# DMS (or a re-login) is enough: the wallpaper is repainted, not cached.
+dms_logo_shape=/usr/share/quickshell/dms/DCommon/Widgets/DLogoShape.js
+if [ ! -f "${dms_logo_shape}" ]; then
+    echo "ERROR: ${dms_logo_shape} not found - the DMS wallpaper would keep" >&2
+    echo "       painting the Dux penguin from its own cubics. The dms package" >&2
+    echo "       moved that file; find the new path and update this section." >&2
+    exit 1
+fi
+cp -f /ctx/branding/greeter-logo.js "${dms_logo_shape}"
+echo "replaced DMS wallpaper logo cubics: ${dms_logo_shape}" >&2
 
 # Wallpapers: themable set, dark is the default.
 cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png
