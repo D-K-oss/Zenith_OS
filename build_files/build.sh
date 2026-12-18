@@ -264,21 +264,27 @@ EOF
 mkdir -p /etc/xdg/quickshell
 ln -sfn /usr/share/quickshell/dms /etc/xdg/quickshell/dms
 echo "shell UI: DMS_SHELL_DIR and /etc/xdg/quickshell/dms -> /usr/share/quickshell/dms" >&2
-# ---- Greeter runtime cache: clean at boot ----------------------------------
-# The greeter unpacks its embedded Qt runtime (libdux-qt-runtime.so,
-# libdux-qt-base.so) into /var/cache/dms-greeter/.cache/dms/qtruntime/<rev>/ and
-# shellfs trusts a revision directory as soon as its .dankrev matches, without
-# re-checking the contents. A partial or stale extraction there therefore
-# survives every boot and the greeter dies with
-#   runtime unavailable: exit status 127: load libdux-qt-runtime.so.0: ...
-# Removing the extraction at boot forces a fresh unpack: it costs one second and
-# makes this, and any pollution of that directory, self-healing.
 mkdir -p /usr/lib/tmpfiles.d
 cat > /usr/lib/tmpfiles.d/zenith-greeter-runtime.conf << 'EOF'
-#Type Path                                       Mode User Group Age Argument
-R     /var/cache/dms-greeter/.cache/dms/qtruntime -    -     -    -
+# Wipe the greeter's runtime cache at boot.
+#
+# The greeter unpacks both its UI and the Qt runtime it dlopens
+# (libdux-qt-runtime.so.0, libdux-qt-base.so.0) under $HOME/.cache, and $HOME
+# for the greeter is /var/cache/dms-greeter. Nothing in the image ships those
+# libraries: they are unpacked from the binaries at every start. shellfs trusts
+# an extraction as soon as its .dankrev matches, without re-reading the
+# content, so a partial or foreign extraction there survives every boot and the
+# greeter dies at start with
+#   runtime unavailable: exit status 127: load libdux-qt-runtime.so.0: ...
+# which is a dead end: no session, no shell, only a VT.
+#
+# Wiping the whole cache (not just one subdir: the runtime and the UI live in
+# different ones) costs one unpack of a few MB at the next start and makes this
+# self-healing. The per-user slots under /var/cache/dms-greeter/users/ are left
+# alone: dms-greeter sync recreates them from the user's ~/.config/dms.
+R     /var/cache/dms-greeter/.cache -    -     -    -
 EOF
-echo "greeter runtime cache cleared at boot: /var/cache/dms-greeter/.cache/dms/qtruntime" >&2
+echo "greeter cache wiped at boot: /var/cache/dms-greeter/.cache" >&2
 # ---- SHELL UI: run the Dux shell from the branded tree --------------------
 # The dms CLI embeds its own copy of the shell and unpacks it at runtime into a
 # cache dir (shellfs, keyed by a .dankrev inside the tree). The packaged tree in
