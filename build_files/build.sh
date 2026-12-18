@@ -39,12 +39,23 @@ sed -i '/^\[main\]/a install_weak_deps=False' /etc/dnf/dnf.conf
 # --- Third party repositories (must exist before the packages that live in them)
 # avengemedia/danklinux carries the DMS runtime stack (quickshell, dgop,
 # matugen, danksearch) and the dms-greeter greeter; avengemedia/dms carries
-# DankMaterialShell itself. dms-greeter only lives in the danklinux repo.
+# DMS itself (the dms package with its units/desktop files and dms-cli, the
+# binary that embeds the shell UI). duxlabs/dux-repo carries dux-qt-runtime,
+# which provides libdux-qt-runtime.so.0: dms 2.2.0 requires
+# "(dux-qt-runtime or dux-qt-runtime-git)" and both the greeter and the shell
+# load that library through qtruntime. Without the repo the package
+# transaction is unsolvable; without the library they die at start with
+#   runtime unavailable: exit status 127: load libdux-qt-runtime.so.0:
+#   libdux-qt-runtime.so.0: cannot open shared object file
+# dux-qt-runtime also obsoletes the older dux-qt-base from danklinux.
 curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
     --remote-name "https://copr.fedorainfracloud.org/coprs/avengemedia/danklinux/repo/fedora-${FEDORA_VERSION}/avengemedia-danklinux-fedora-${FEDORA_VERSION}.repo"
 
 curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
     --remote-name "https://copr.fedorainfracloud.org/coprs/avengemedia/dms/repo/fedora-${FEDORA_VERSION}/avengemedia-dms-fedora-${FEDORA_VERSION}.repo"
+
+curl --silent --show-error --output-dir "/etc/yum.repos.d/" \
+    --remote-name "https://copr.fedorainfracloud.org/coprs/duxlabs/dux-repo/repo/fedora-${FEDORA_VERSION}/duxlabs-dux-repo-fedora-${FEDORA_VERSION}.repo"
 
 # --- System apps ------------------------------------------------------------
 # One transaction, one layer. plymouth-scripts is what ships
@@ -63,16 +74,36 @@ dnf_run -q -y install \
 
 # --- Dank Linux shell (COPR) ------------------------------------------------
 # dms and dms-greeter both have a rich dependency on
-# "(quickshell or quickshell-git)", so either variant satisfies them.
+# "(quickshell or quickshell-git)", so either variant satisfies them. dms
+# 2.2.0 also requires "(dux-qt-runtime or dux-qt-runtime-git)"; install
+# dux-qt-runtime explicitly so libdux-qt-runtime.so.0 is on disk.
 # --allowerasing is kept from the original recipe so the transaction stays
-# solvable when the two quickshell variants replace each other.
+# solvable when the quickshell variants replace each other and when
+# dux-qt-runtime replaces the older dux-qt-base (obsoletes).
 # dgop/matugen/danksearch/acl are only Suggests of dms/dms-greeter, and
 # install_weak_deps=False is on, so they are installed explicitly.
 dnf_run -q -y install --allowerasing \
     quickshell \
     dgop matugen danksearch \
+    dux-qt-runtime \
     dms dms-cli dms-greeter \
     greetd acl
+
+# Fail loudly if the Qt runtime both dms-greeter and dms dlopen is missing:
+# without it there is no login screen and no desktop shell.
+qt_runtime_lib=/usr/lib64/libdux-qt-runtime.so.0
+if [ ! -e "${qt_runtime_lib}" ]; then
+    echo "ERROR: ${qt_runtime_lib} missing - dux-qt-runtime was not installed." >&2
+    ls -la /usr/lib64/libdux-qt* >&2 || true
+    exit 1
+fi
+ldconfig
+if ! grep -F -- 'libdux-qt-runtime.so.0 ' <<< "$(ldconfig -p)" >/dev/null; then
+    echo "ERROR: ldconfig does not resolve libdux-qt-runtime.so.0." >&2
+    ldconfig -p | grep -F 'libdux-qt' >&2 || true
+    exit 1
+fi
+echo "Qt runtime: ${qt_runtime_lib} present, ldconfig resolves libdux-qt-runtime.so.0" >&2
 
 glib-compile-schemas /usr/share/glib-2.0/schemas
 
@@ -138,14 +169,15 @@ cp -f /ctx/branding/bootlogo_zenith.svg /usr/share/pixmaps/zenith-logo.svg
 # and branded. It is re-materialized from the package this very build installs,
 # so it can never drift behind an update of dms-greeter.
 #
-# WHICH LOGO. The greeter renders no logo file: assets/danklogonormal.svg is
-# referenced by nothing in its QML (the only mention is a comment). The Dux mark
-# is drawn from bezier cubics hardcoded in DCommon/Widgets/DLogoShape.js, which
-# MaterialShapes.js exposes as the "dankLogo" shape and the Material wallpaper
-# generator draws on the greeter's default backdrop - that is the penguin.
-# Replacing that file with our own cubics is what actually changes the logo, so
-# the logo is swapped at its source: /ctx/branding/greeter-logo.js, generated
-# from build_files/branding/bootlogo_zenith.svg.
+# WHICH LOGO. The Dux penguin is drawn from bezier cubics hardcoded in
+# DCommon/Widgets/DLogoShape.js, which MaterialShapes.js exposes as the
+# "dankLogo" shape and the Material wallpaper generator draws on the greeter's
+# default backdrop. Replacing that file with our own cubics is what actually
+# changes the logo, so the logo is swapped at its source:
+# /ctx/branding/greeter-logo.js, generated from
+# build_files/branding/bootlogo_zenith.svg. The tree also ships
+# assets/danklogonormal.svg (another DMS penguin mark, unreferenced by its QML
+# today); it is replaced with the same Zenith SVG so no penguin asset remains.
 greeter_bin=/usr/bin/dms-greeter
 if [ ! -x "${greeter_bin}" ]; then
     echo "ERROR: ${greeter_bin} not found - the greeter would keep the default logo." >&2
@@ -156,14 +188,14 @@ greeter_ui=/usr/share/quickshell/dms-greeter
 greeter_logo=/ctx/branding/greeter-logo.js
 
 # Materialize the embedded UI without launching a session: the shell dir is
-# resolved - and the tree unpacked - before the greeter goes looking for
-# quickshell, so an empty PATH stops it right there, with the tree already on
-# disk and nothing started.
+# resolved - and the tree unpacked - before the launcher starts the compositor
+# or probes the UI runtime, so an empty PATH stops it right there, with the
+# tree already on disk and nothing started.
 greeter_extract=/tmp/dms-greeter-ui
 rm -rf "${greeter_extract}"
 mkdir -p "${greeter_extract}"
 if ! PATH=/nonexistent "${greeter_bin}" --command niri --cache-dir "${greeter_extract}" >/dev/null 2>&1; then
-    echo "greeter UI materialization exited non-zero (expected: quickshell is not in that PATH)" >&2
+    echo "greeter UI materialization exited non-zero (expected: no compositor in that PATH)" >&2
 fi
 
 shopt -s nullglob
@@ -181,6 +213,11 @@ if [ ! -f "${greeter_versions[0]}/DCommon/Widgets/DLogoShape.js" ]; then
     echo "       the dms-greeter package moved its logo data." >&2
     exit 1
 fi
+if [ ! -f "${greeter_versions[0]}/assets/danklogonormal.svg" ]; then
+    echo "ERROR: ${greeter_versions[0]} carries no assets/danklogonormal.svg -" >&2
+    echo "       the dms-greeter package moved its logo assets." >&2
+    exit 1
+fi
 
 rm -rf "${greeter_ui}"
 mkdir -p "${greeter_ui}"
@@ -194,67 +231,139 @@ if [ ! -f "${greeter_logo}" ]; then
     exit 1
 fi
 cp -f "${greeter_logo}" "${greeter_ui}/DCommon/Widgets/DLogoShape.js"
-echo "greeter UI: ${greeter_versions[0]} -> ${greeter_ui}, ${greeter_logo} replaces the Dux logo cubics" >&2
+cp -f /ctx/branding/bootlogo_zenith.svg "${greeter_ui}/assets/danklogonormal.svg"
+echo "greeter UI: ${greeter_versions[0]} -> ${greeter_ui}, ${greeter_logo} replaces the Dux logo cubics and bootlogo_zenith.svg replaces assets/danklogonormal.svg" >&2
 
-# ---- DANKMATERIALSHELL LOGO ASSETS ----
-# DankMaterialShell ships its logo assets inside /usr/share/quickshell/dms
-# (DankCommon/assets and Modules/Greetd/assets), NOT in a dms/assets folder -
-# writing that old path just created an unused directory, which is why the Dank
-# penguin kept showing up. Replace every danklogo* asset the package actually
-# ships, wherever it ships it, so the exact path does not matter.
-# Use a bash glob rather than find(1): it needs no external binary and matches
-# at any depth, so a package update that moves the assets cannot silently
-# restore the default logo.
-shopt -s nullglob globstar
-# The greeter UI materialized above has its own logo (cubics, not these
-# files), so it is left out of this loop.
-dms_logo_assets=(/usr/share/quickshell/**/danklogo*)
+# ---- DMS DESKTOP UI: materialize the embedded tree and brand it -----------
+# DMS 2.2.0 no longer ships its QML tree in /usr/share/quickshell/dms. The dms
+# package holds only units, desktop entries and the app icon; dms-cli installs
+# /usr/bin/dms, a Go binary that embeds the whole shell. At runtime the CLI
+# unpacks the embedded tree read-only under $XDG_RUNTIME_DIR/dms-shell/<key>
+# and shellfs verifies it by content hash (or .dankrev), so branding a runtime
+# cache copy would be wiped or re-extracted on the next start. shellapp's
+# documented override is -c / DMS_SHELL_DIR: a UI directory containing
+# shell.qml that is used instead of the embedded UI.
+#
+# So materialize the embedded tree once here, brand it, install it at
+# /usr/share/quickshell/dms, and point dms.service at it with DMS_SHELL_DIR.
+#
+# Extraction without launching a session: dms refuses euid 0 on the run path,
+# so run it as nobody through setpriv. `dms run` resolves the UI and unpacks
+# the embedded tree in PreRunE (ResolveConfig) before the backend or any UI is
+# started. With DMS_SHELL_DIR cleared it extracts the embedded tree into
+# $XDG_RUNTIME_DIR/dms-shell/<key>. The backend's IPC socket is
+# $XDG_RUNTIME_DIR/dms-<pid>.sock; a deliberately long XDG_RUNTIME_DIR pushes
+# that path past the 108-byte sockaddr_un limit, so the run fails right after
+# extraction instead of launching the UI. PATH points at a nonexistent
+# directory and WAYLAND_DISPLAY is unset for the same reason.
+dms_bin=/usr/bin/dms
+dms_ui=/usr/share/quickshell/dms
+dms_logo=/ctx/branding/greeter-logo.js
 
-if [ "${#dms_logo_assets[@]}" -eq 0 ]; then
-    echo "ERROR: no danklogo* asset found under /usr/share/quickshell -" >&2
-    echo "       the DankMaterialShell logo would stay the default. Check that the" >&2
-    echo "       dms package is installed and inspect its asset paths." >&2
+if [ ! -x "${dms_bin}" ]; then
+    echo "ERROR: ${dms_bin} not found - cannot materialize the DMS desktop UI." >&2
+    exit 1
+fi
+if [ ! -x /usr/bin/setpriv ]; then
+    echo "ERROR: /usr/bin/setpriv not found - cannot unpack the DMS desktop UI as an unprivileged user." >&2
     exit 1
 fi
 
-for f in "${dms_logo_assets[@]}"; do
-    case "${f}" in
-        /usr/share/quickshell/dms-greeter/*) continue ;;
-    esac
-    cp -f /ctx/branding/bootlogo_zenith.svg "${f}"
-    echo "replaced DMS logo asset: ${f}" >&2
-done
-# ---- DMS WALLPAPER LOGO ----
-# Same trap as the greeter, on the shell side: the Material wallpaper is not an
-# image file, it is painted live by DCommon/Widgets/DMaterialWallpaper.qml, which
-# draws its "dankLogo" layer from the bezier cubics in
-# DCommon/Widgets/DLogoShape.js. The assets replaced above are what the
-# launcher, the notifications and the search actually read from disk, so they
-# matter, but the wallpaper (and every other Material shape that reuses
-# "dankLogo") comes from that JS. Same cubics as the greeter, so the mark is
-# identical in both places. The shell reads the file at start, so a restart of
-# DMS (or a re-login) is enough: the wallpaper is repainted, not cached.
-dms_logo_shape=/usr/share/quickshell/dms/DCommon/Widgets/DLogoShape.js
-if [ ! -f "${dms_logo_shape}" ]; then
-    echo "ERROR: ${dms_logo_shape} not found - the DMS wallpaper would keep" >&2
-    echo "       painting the Dux penguin from its own cubics. The dms package" >&2
-    echo "       moved that file; find the new path and update this section." >&2
+dms_extract=/tmp/zenith-dms-ui
+# Length matters: $XDG_RUNTIME_DIR + "/dms-<pid>.sock" must exceed the
+# 108-byte sun_path limit so the backend socket bind fails right after the
+# embedded UI has been extracted.
+dms_runtime="${dms_extract}/runtime/dms-runtime-dir-deliberately-long-enough-to-exceed-the-unix-socket-path-limit"
+rm -rf "${dms_extract}"
+mkdir -p "${dms_extract}/home" "${dms_extract}/cache" \
+    "${dms_extract}/config" "${dms_extract}/data" \
+    "${dms_extract}/state" "${dms_runtime}"
+chown -R 65534:65534 "${dms_extract}"
+chmod 0700 "${dms_runtime}"
+dms_extract_log="${dms_extract}/dms-extract.log"
+
+if ! env -u DMS_SHELL_DIR -u WAYLAND_DISPLAY \
+    HOME="${dms_extract}/home" \
+    XDG_RUNTIME_DIR="${dms_runtime}" \
+    XDG_CACHE_HOME="${dms_extract}/cache" \
+    XDG_CONFIG_HOME="${dms_extract}/config" \
+    XDG_DATA_HOME="${dms_extract}/data" \
+    XDG_STATE_HOME="${dms_extract}/state" \
+    PATH=/nonexistent \
+    /usr/bin/timeout 30s /usr/bin/setpriv --reuid=65534 --regid=65534 --clear-groups \
+    "${dms_bin}" run --session </dev/null >"${dms_extract_log}" 2>&1; then
+    echo "DMS desktop UI materialization exited non-zero (expected: the deliberately long IPC socket path cannot bind)" >&2
+fi
+
+shopt -s nullglob
+dms_versions=("${dms_runtime}"/dms-shell/*)
+shopt -u nullglob
+
+if [ "${#dms_versions[@]}" -ne 1 ] || [ ! -f "${dms_versions[0]}/shell.qml" ]; then
+    echo "ERROR: could not materialize the DMS desktop UI out of ${dms_bin} -" >&2
+    ls -la "${dms_runtime}/dms-shell/" >&2 || true
+    tail -40 "${dms_extract_log}" >&2 || true
     exit 1
 fi
-cp -f /ctx/branding/greeter-logo.js "${dms_logo_shape}"
-echo "replaced DMS wallpaper logo cubics: ${dms_logo_shape}" >&2
-# ---- SHELL UI: run the Dux shell from the branded tree --------------------
-# The dms CLI embeds its own copy of the shell and unpacks it at runtime into a
-# cache dir (shellfs, keyed by a .dankrev inside the tree). The packaged tree in
-# /usr/share/quickshell/dms - the one this build brands - is used only when the
-# shell is pointed at it: shellembed.go says "Customization goes through -c /
-# DMS_SHELL_DIR instead of editing the extraction", and the CLI root command
-# registers -c/--config as "Path to a UI config dir (containing shell.qml) to
-# use instead of the embedded UI (env: DMS_SHELL_DIR)". The greeter is already
-# pointed at its own tree with -c by the greetd command; the desktop shell is
-# not, which is why its logo never changed. Point every start path at the
-# branded tree: a drop-in on the packaged user unit, the niri autostart, and a
-# config-path symlink for anything that resolves the shell by name.
+dms_extracted_tree="${dms_versions[0]}"
+if [ ! -f "${dms_extracted_tree}/DCommon/Widgets/DLogoShape.js" ]; then
+    echo "ERROR: ${dms_extracted_tree} carries no DCommon/Widgets/DLogoShape.js -" >&2
+    echo "       the DMS shell moved its wallpaper logo cubics." >&2
+    exit 1
+fi
+if [ ! -f "${dms_extracted_tree}/assets/duxlogo.svg" ]; then
+    echo "ERROR: ${dms_extracted_tree} carries no assets/duxlogo.svg -" >&2
+    echo "       the DMS shell moved its logo asset." >&2
+    exit 1
+fi
+if [ ! -f "${dms_extracted_tree}/matugen/vsix-build/duxlogo.png" ]; then
+    echo "ERROR: ${dms_extracted_tree} carries no matugen/vsix-build/duxlogo.png -" >&2
+    echo "       the DMS shell moved its matugen extension icon." >&2
+    exit 1
+fi
+
+rm -rf "${dms_ui}"
+mkdir -p "${dms_ui}"
+cp -a "${dms_extracted_tree}/." "${dms_ui}/"
+# The extraction is owned by uid 65534 and read-only (0555 dirs, 0444 files);
+# the installed copy must be writable while branding and owned by root.
+chmod -R u+w "${dms_ui}"
+chown -R 0:0 "${dms_ui}"
+rm -rf "${dms_extract}"
+
+if [ ! -f "${dms_logo}" ]; then
+    echo "ERROR: ${dms_logo} missing - the DMS wallpaper would keep the Dux penguin." >&2
+    exit 1
+fi
+# The Material wallpaper and lock screen paint the "dankLogo" layer from the
+# bezier cubics in DLogoShape.js; assets/duxlogo.svg is what the launcher,
+# notifications, profile preview, greeter preview and process icons read.
+cp -f "${dms_logo}" "${dms_ui}/DCommon/Widgets/DLogoShape.js"
+cp -f /ctx/branding/bootlogo_zenith.svg "${dms_ui}/assets/duxlogo.svg"
+# Source icon of the matugen VS Code theme extension; replace it as well.
+cp -f /ctx/branding/logo.png "${dms_ui}/matugen/vsix-build/duxlogo.png"
+echo "DMS desktop UI: ${dms_extracted_tree} -> ${dms_ui}" >&2
+echo "replaced DMS wallpaper logo cubics: ${dms_ui}/DCommon/Widgets/DLogoShape.js" >&2
+echo "replaced DMS logo asset: ${dms_ui}/assets/duxlogo.svg" >&2
+echo "replaced DMS matugen extension icon: ${dms_ui}/matugen/vsix-build/duxlogo.png" >&2
+
+# The dms package installs the application icon used by its desktop entries
+# (dev.duxlabs.shell.desktop, notepad, dms-open) and the hicolor theme.
+dms_app_icon=/usr/share/icons/hicolor/scalable/apps/dev.duxlabs.shell.svg
+if [ ! -f "${dms_app_icon}" ]; then
+    echo "ERROR: ${dms_app_icon} missing - the DMS app icon would keep the Dux penguin." >&2
+    exit 1
+fi
+cp -f /ctx/branding/bootlogo_zenith.svg "${dms_app_icon}"
+echo "replaced DMS app icon: ${dms_app_icon}" >&2
+
+# ---- SHELL UI: run the DMS shell from the branded tree ---------------------
+# Point every start path at the branded tree. The packaged user unit
+# (dms.service) is started by graphical-session.target; the drop-in hands it
+# DMS_SHELL_DIR so shellapp.ResolveConfig uses /usr/share/quickshell/dms and
+# never extracts the embedded UI. The /etc/xdg/quickshell/dms symlink covers
+# anything resolving the config by the XDG config name instead of an explicit
+# path.
 mkdir -p /usr/lib/systemd/user/dms.service.d
 cat > /usr/lib/systemd/user/dms.service.d/10-zenith-shell-dir.conf << 'EOF'
 [Service]
@@ -264,48 +373,27 @@ EOF
 mkdir -p /etc/xdg/quickshell
 ln -sfn /usr/share/quickshell/dms /etc/xdg/quickshell/dms
 echo "shell UI: DMS_SHELL_DIR and /etc/xdg/quickshell/dms -> /usr/share/quickshell/dms" >&2
+
+# ---- Greeter cache: wipe at boot ------------------------------------------
+# HOME for the greeter is /var/cache/dms-greeter. dms-greeter unpacks its
+# embedded UI under $HOME/.cache/dms-greeter-shell/ there, and shellfs trusts an
+# existing extraction as soon as its revision/ownership matches without
+# re-reading the content. A partial or foreign extraction survives every boot
+# and leaves the greeter with stale or unbranded QML. The Qt runtime itself
+# (libdux-qt-runtime.so.0) is now installed from dux-qt-runtime in /usr/lib64,
+# but wiping the whole cache still keeps the greeter self-healing and cleans
+# out any runtime extraction left from an older image. The per-user slots under
+# /var/cache/dms-greeter/users/ are left alone: dms-greeter sync recreates them
+# from the user's ~/.config/dms.
 mkdir -p /usr/lib/tmpfiles.d
 cat > /usr/lib/tmpfiles.d/zenith-greeter-runtime.conf << 'EOF'
-# Wipe the greeter's runtime cache at boot.
-#
-# The greeter unpacks both its UI and the Qt runtime it dlopens
-# (libdux-qt-runtime.so.0, libdux-qt-base.so.0) under $HOME/.cache, and $HOME
-# for the greeter is /var/cache/dms-greeter. Nothing in the image ships those
-# libraries: they are unpacked from the binaries at every start. shellfs trusts
-# an extraction as soon as its .dankrev matches, without re-reading the
-# content, so a partial or foreign extraction there survives every boot and the
-# greeter dies at start with
-#   runtime unavailable: exit status 127: load libdux-qt-runtime.so.0: ...
-# which is a dead end: no session, no shell, only a VT.
-#
-# Wiping the whole cache (not just one subdir: the runtime and the UI live in
-# different ones) costs one unpack of a few MB at the next start and makes this
-# self-healing. The per-user slots under /var/cache/dms-greeter/users/ are left
-# alone: dms-greeter sync recreates them from the user's ~/.config/dms.
+# Wipe the greeter's cache at boot so a stale or foreign extraction cannot
+# survive. HOME for the greeter is /var/cache/dms-greeter; dms-greeter unpacks
+# its embedded UI under .cache there and shellfs trusts a matching extraction
+# without re-reading its content. Per-user slots in users/ are left alone.
 R     /var/cache/dms-greeter/.cache -    -     -    -
 EOF
 echo "greeter cache wiped at boot: /var/cache/dms-greeter/.cache" >&2
-# ---- SHELL UI: run the Dux shell from the branded tree --------------------
-# The dms CLI embeds its own copy of the shell and unpacks it at runtime into a
-# cache dir (shellfs, keyed by a .dankrev inside the tree). The packaged tree in
-# /usr/share/quickshell/dms - the one this build brands - is used only when the
-# shell is pointed at it: shellembed.go says "Customization goes through -c /
-# DMS_SHELL_DIR instead of editing the extraction", and the CLI root command
-# registers -c/--config as "Path to a UI config dir (containing shell.qml) to
-# use instead of the embedded UI (env: DMS_SHELL_DIR)". The greeter is already
-# pointed at its own tree with -c by the greetd command; the desktop shell is
-# not, which is why its logo never changed. Point every start path at the
-# branded tree: a drop-in on the packaged user unit, the niri autostart, and a
-# config-path symlink for anything that resolves the shell by name.
-mkdir -p /usr/lib/systemd/user/dms.service.d
-cat > /usr/lib/systemd/user/dms.service.d/10-zenith-shell-dir.conf << 'EOF'
-[Service]
-Environment=DMS_SHELL_DIR=/usr/share/quickshell/dms
-EOF
-
-mkdir -p /etc/xdg/quickshell
-ln -sfn /usr/share/quickshell/dms /etc/xdg/quickshell/dms
-echo "shell UI: DMS_SHELL_DIR and /etc/xdg/quickshell/dms -> /usr/share/quickshell/dms" >&2
 
 # Wallpapers: themable set, dark is the default.
 cp -f /ctx/branding/wallpaper.png       /usr/share/backgrounds/zenith/default-classic.png

@@ -272,12 +272,11 @@ layout {
 // This line starts waybar, a commonly used bar for Wayland compositors.
 // spawn-at-startup "waybar"
 // spawn-sh-at-startup "qs -c noctalia-shell"
-    // The shell is started by the packaged user unit (dms.service, which gets
-// DMS_SHELL_DIR from the drop-in this build ships). Do NOT spawn 'dms run'
-// here: niri inherits HOME=/var/cache/dms-greeter from the greeter, and the
-// embedded Qt runtime then extracts into the greeter's cache, where this
-// user cannot write - the shell dies with exit status 127 on
-// libdux-qt-runtime.so.0.
+// The shell is started by the packaged user unit (dms.service, enabled
+// through graphical-session.target.wants and given DMS_SHELL_DIR pointing at
+// the branded tree in /usr/share/quickshell/dms by the drop-in this build
+// ships). Do NOT spawn 'dms run' here as well: the unit already owns the shell
+// session and a second hand-started instance would only duplicate it.
 // Zenith wallpaper set: default-dark / default-light / default-classic
 spawn-at-startup "swaybg" "-i" "/usr/share/backgrounds/zenith/default-dark.png" "-m" "fill"
 
